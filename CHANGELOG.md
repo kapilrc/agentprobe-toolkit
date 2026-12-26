@@ -5,6 +5,13 @@
 ### Added
 - `assert_model_received(..., request=2)` checks just the second request in the run. Use `model=` to count within one scripted model. Report schema 1.6 adds `model_calls[].run_index` for request start order across models (#210).
 
+### Fixed
+- `p.run` and `p.arun` read the answer from more agent outputs. A LangGraph node update with one message (`{"messages": message}`) no longer crashes the run, and `{"messages": "text"}` and OpenAI-style `{"role", "content"}` dicts give their text, not the last character or the dict's repr.
+- Two slow-tool tests no longer fail on a slow CI runner: their keepalive now applies only while the tool runs.
+
+### Changed
+- The GitHub Action's description is shorter, so the Action can be listed on the GitHub Marketplace.
+
 ## [1.11.0] - 2026-12-24
 
 > **Upgrading:** in GitHub Actions, the pytest plugin now adds a section to the job summary listing the tests that used the `probe` fixture. Turn it off with `pytest --agentprobe-summary=off`.

@@ -352,6 +352,46 @@ class TestProbeResult:
                 == "blk"
             )
 
+    @pytest.mark.parametrize(
+        ("output", "answer"),
+        [
+            ({"messages": {"role": "assistant", "content": "dict one"}}, "dict one"),
+            ({"messages": "plain text"}, "plain text"),
+            (
+                {
+                    "messages": [
+                        {"role": "user", "content": "q"},
+                        {"role": "assistant", "content": "a"},
+                    ]
+                },
+                "a",
+            ),
+            (
+                {
+                    "messages": (
+                        {"role": "assistant", "content": [{"type": "text", "text": "blk"}]},
+                    )
+                },
+                "blk",
+            ),
+            ({"messages": [{"role": "assistant", "content": None}]}, ""),
+            ({"role": "assistant", "content": "top"}, "top"),
+            ({"messages": 7}, "{'messages': 7}"),
+        ],
+    )
+    def test_answer_extraction_from_other_message_shapes(self, output, answer):
+        with probe(enforce=False) as p:
+            r = p.run(lambda q: output, "q")
+        assert r.exception is None and r.answer == answer
+
+    def test_answer_extraction_from_a_node_update_with_one_message(self):
+        # A LangGraph node update holds one message, not a list.
+        from langchain_core.messages import AIMessage
+
+        with probe(enforce=False) as p:
+            r = p.run(lambda q: {"messages": AIMessage(content="one message")}, "q")
+        assert r.exception is None and r.answer == "one message"
+
     def test_runnable_with_invoke(self):
         class Agent:
             def invoke(self, x):

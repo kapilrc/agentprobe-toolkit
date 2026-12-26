@@ -3179,12 +3179,30 @@ def _answer_text(output: Any) -> str | None:
     if isinstance(output, dict):
         if "output" in output:
             return _answer_text(output["output"])
-        if output.get("messages"):
-            return message_text(output["messages"][-1])
+        messages = output.get("messages")
+        if messages:
+            # A list of messages (the last one is the answer), or one message on its
+            # own, such as a LangGraph node update.
+            if isinstance(messages, (list, tuple)):
+                messages = messages[-1]
+            if isinstance(messages, str):
+                return messages
+            if isinstance(messages, dict) or hasattr(messages, "content"):
+                return _message_answer(messages)
+            return str(output)
+        if "role" in output and "content" in output:
+            return _message_answer(output)
         return str(output)
     if hasattr(output, "content"):
         return message_text(output)
     return str(output)
+
+
+def _message_answer(message: Any) -> str:
+    """The text of a LangChain message, or of an OpenAI-style ``{"role", "content"}`` dict."""
+    if isinstance(message, dict):
+        return message_text(message.get("content")) if "content" in message else str(message)
+    return message_text(message)
 
 
 def _is_langchain_tool(tool: Any) -> bool:
