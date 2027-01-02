@@ -399,6 +399,10 @@ def _grpc_blocked_target(target: Any) -> str | None:
 
     if lower.startswith("ipv4:"):
         rest = target[len("ipv4:") :]
+        if rest.startswith("///"):
+            rest = rest[3:]
+        elif rest.startswith("//"):
+            return _UNREADABLE_GRPC_TARGET
         if not rest:
             return _UNREADABLE_GRPC_TARGET
         for entry in rest.split(","):
@@ -415,6 +419,10 @@ def _grpc_blocked_target(target: Any) -> str | None:
 
     if lower.startswith("ipv6:"):
         rest = target[len("ipv6:") :]
+        if rest.startswith("///"):
+            rest = rest[3:]
+        elif rest.startswith("//"):
+            return _UNREADABLE_GRPC_TARGET
         if not rest:
             return _UNREADABLE_GRPC_TARGET
         for entry in rest.split(","):
@@ -438,13 +446,36 @@ def _grpc_blocked_target(target: Any) -> str | None:
     return None if _is_local_host(host) else host
 
 
+_GRPC_DISABLE_PROXY_OPTION = ("grpc.enable_http_proxy", 0)
+
+
+def _merge_grpc_options(existing: Any) -> list[Any]:
+    if existing is None:
+        return [_GRPC_DISABLE_PROXY_OPTION]
+    filtered = [
+        opt
+        for opt in existing
+        if not (
+            isinstance(opt, (tuple, list)) and len(opt) >= 1 and opt[0] == "grpc.enable_http_proxy"
+        )
+    ]
+    filtered.append(_GRPC_DISABLE_PROXY_OPTION)
+    return filtered
+
+
 def _patch_grpc_module(module: ModuleType) -> None:
     for name in _GRPC_CHANNEL_FUNCS:
         fn = getattr(module, name, None)
         if not callable(fn) or getattr(fn, "_agentprobe_netguard", False):
             continue
+        options_index = 2 if name == "secure_channel" else 1
 
-        def wrapped(*args: Any, _real: Any = fn, **kwargs: Any) -> Any:
+        def wrapped(
+            *args: Any,
+            _real: Any = fn,
+            _options_index: int = options_index,
+            **kwargs: Any,
+        ) -> Any:
             if args or "target" in kwargs:
                 target = args[0] if args else kwargs["target"]
                 blocked_target = _grpc_blocked_target(target)
@@ -453,6 +484,13 @@ def _patch_grpc_module(module: ModuleType) -> None:
                     raise NetworkBlocked(
                         f"agentprobe sweep runs offline: gRPC channel to {blocked_target} blocked"
                     )
+            if len(args) > _options_index:
+                args_list = list(args)
+                args_list[_options_index] = _merge_grpc_options(args_list[_options_index])
+                args = tuple(args_list)
+            else:
+                kwargs = dict(kwargs)
+                kwargs["options"] = _merge_grpc_options(kwargs.get("options"))
             return _real(*args, **kwargs)
 
         wrapped._agentprobe_netguard = True  # type: ignore[attr-defined]

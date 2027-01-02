@@ -7,6 +7,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -28,8 +29,11 @@ ROOT = Path(__file__).resolve().parents[1]
         "dns://127.0.0.1:5353/localhost:50051",
         "dns:localhost:50051",
         "ipv4:127.0.0.1:50051",
+        "ipv4:///127.0.0.1:50051",
         "ipv4:127.0.0.1:50051,127.0.0.2:50052",
+        "ipv4:///127.0.0.1:50051,127.0.0.2:50052",
         "ipv6:[::1]:50051",
+        "ipv6:///[::1]:50051",
         "ipv6:::1",
         "unix:/tmp/agentprobe.sock",
         "unix:///tmp/agentprobe.sock",
@@ -51,8 +55,10 @@ def test_grpc_local_targets_are_allowed(target: object) -> None:
         ("dns:remote.example:443", "remote.example"),
         ("dns://8.8.8.8/localhost:50051", "8.8.8.8"),
         ("ipv4:93.184.216.34:443", "93.184.216.34"),
+        ("ipv4:///93.184.216.34:443", "93.184.216.34"),
         ("ipv4:127.0.0.1:50051,93.184.216.34:443", "93.184.216.34"),
         ("ipv6:[2001:db8::1]:443", "2001:db8::1"),
+        ("ipv6:///[2001:db8::1]:443", "2001:db8::1"),
         ("ipv6:[::1]:50051,[2001:db8::1]:443", "2001:db8::1"),
         ("ipv6:2001:db8::1", "2001:db8::1"),
         (b"remote.example:443", "remote.example"),
@@ -76,10 +82,14 @@ def test_grpc_remote_targets_are_blocked(target: object, expected: str) -> None:
         "dns:///",
         "dns://missing-slash",
         "ipv4:",
+        "ipv4:///",
+        "ipv4://authority/127.0.0.1:50051",
         "ipv4:not-an-ip",
         "ipv4:127.0.0.1:99999",
         "ipv4:127.0.0.1,",
         "ipv6:",
+        "ipv6:///",
+        "ipv6://authority/[::1]:50051",
         "ipv6:not-ipv6",
         "example.com:notaport",
         "user:pass@example.com:443",
@@ -123,7 +133,9 @@ def test_grpc_channels_blocked_for_remote_and_allowed_for_local(
                 "127.0.0.1:50051",
                 "dns:///localhost:50051",
                 "ipv4:127.0.0.1:50051",
+                "ipv4:///127.0.0.1:50051",
                 "ipv6:[::1]:50051",
+                "ipv6:///[::1]:50051",
                 "unix:/tmp/agentprobe-netguard-test.sock",
             ):
                 ch = grpc.insecure_channel(local)
@@ -194,6 +206,58 @@ def test_grpc_from_import_after_install_is_blocked() -> None:
         "['from-aio-insec.example', 'from-aio-sec.example', "
         "'from-sync-insec.example', 'from-sync-sec.example']"
     )
+
+
+def test_grpc_channels_disable_http_proxy_and_preserve_options() -> None:
+    import types
+
+    recorded: list[tuple[str, Any]] = []
+    fake = types.ModuleType("fake_grpc")
+
+    def insecure_channel(target: str, options: Any = None, compression: Any = None) -> str:
+        recorded.append(("insecure", options))
+        return target
+
+    def secure_channel(
+        target: str, credentials: Any, options: Any = None, compression: Any = None
+    ) -> str:
+        recorded.append(("secure", options))
+        return target
+
+    fake.insecure_channel = insecure_channel  # type: ignore[attr-defined]
+    fake.secure_channel = secure_channel  # type: ignore[attr-defined]
+    _netguard._patch_grpc_module(fake)
+
+    fake.insecure_channel("127.0.0.1:50051")
+    fake.insecure_channel(
+        "127.0.0.1:50051",
+        [("grpc.max_receive_message_length", 1024), ("grpc.enable_http_proxy", 1)],
+    )
+    fake.secure_channel("127.0.0.1:50051", object())
+    fake.secure_channel(
+        "127.0.0.1:50051",
+        object(),
+        options=[("grpc.http_proxy", "http://proxy.example:8080"), ("grpc.enable_http_proxy", 1)],
+    )
+    fake.secure_channel(
+        "127.0.0.1:50051",
+        object(),
+        [("grpc.keepalive_time_ms", 10_000)],
+    )
+
+    assert recorded == [
+        ("insecure", [("grpc.enable_http_proxy", 0)]),
+        (
+            "insecure",
+            [("grpc.max_receive_message_length", 1024), ("grpc.enable_http_proxy", 0)],
+        ),
+        ("secure", [("grpc.enable_http_proxy", 0)]),
+        (
+            "secure",
+            [("grpc.http_proxy", "http://proxy.example:8080"), ("grpc.enable_http_proxy", 0)],
+        ),
+        ("secure", [("grpc.keepalive_time_ms", 10_000), ("grpc.enable_http_proxy", 0)]),
+    ]
 
 
 def test_cli_sweep_report_names_blocked_grpc_host(tmp_path: Path) -> None:
